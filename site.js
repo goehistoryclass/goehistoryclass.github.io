@@ -17,14 +17,80 @@
   });
   if (!app) return;
 
-  fetch(app + '?feed=1').then(function (r) { return r.json(); }).then(function (f) {
-    if (f.news && f.news.length) news(f.news);
-    if (f.events && f.events.length) events(f.events);
-    if (f.items && f.items.length) items(f.items);
-    if (f.site && f.site.length) site(f.site);
-    if (f.fee) document.querySelectorAll('[data-fee]').forEach(function (n) { n.textContent = f.fee; });
-    if (safe(f.policy)) { $('policy').href = f.policy; $('policy').hidden = false; }
+  /* 지난번에 받아 둔 내용을 먼저 보여 주고, 새 내용을 받으면 바꿉니다. */
+  var was = '';
+  try { was = localStorage.getItem('hc.feed') || ''; if (was) draw(JSON.parse(was)); } catch (e) { was = ''; }
+  fetch(app + '?feed=1').then(function (r) { return r.text(); }).then(function (t) {
+    if (t === was) return;
+    var f = JSON.parse(t);
+    if (!f.site) return;
+    draw(f);
+    try { localStorage.setItem('hc.feed', t); } catch (e) { /* 저장하지 못해도 보는 데는 문제가 없습니다. */ }
   }).catch(function () { /* 처음 적힌 내용을 그대로 둡니다. */ });
+
+  function draw(f) {
+    page(f.text || {});
+    if (f.news && f.news.length) news(f.news);
+    events(f.events || []);
+    items(f.items || []);
+    photos(f.photos || []);
+    if (f.site && f.site.length) site(f.site);
+    if (f.issues && f.issues.length) issues(f.issues);
+    if (f.fee) document.querySelectorAll('[data-fee]').forEach(function (n) { n.textContent = f.fee; });
+    if (f.contact) { $('mail').href = 'mailto:' + f.contact; $('mail').textContent = f.contact; }
+    if (safe(f.policy)) { $('policy').href = f.policy; $('policy').hidden = false; }
+    document.querySelectorAll('.site-nav a').forEach(function (a) {
+      var to = $(a.getAttribute('href').slice(1));
+      a.hidden = !a.textContent || !to || to.hidden;
+    });
+  }
+  /* 운영진이 고친 글과 사진을 넣습니다. 고치지 않은 것은 처음 글로 둡니다. */
+  var first = {};
+  function put(n, text) {
+    var keep = n.querySelector('[data-keep]'), word = keep && keep.textContent;
+    n.textContent = '';
+    text.split('\n').forEach(function (line, i) {
+      if (i) n.append(document.createElement('br'));
+      line.split('{회비}').forEach(function (part, k) {
+        if (k) { var fee = el('span', '', '11만 원'); fee.setAttribute('data-fee', ''); n.append(fee); }
+        var at = keep ? part.indexOf(word) : -1;
+        if (at < 0) { n.append(part); return; }
+        n.append(part.slice(0, at), keep, part.slice(at + word.length)); keep = null;
+      });
+    });
+  }
+  function page(text) {
+    document.querySelectorAll('[data-t]').forEach(function (n) {
+      var k = n.dataset.t, v = text[k];
+      if (!(k in first)) first[k] = n.innerHTML;
+      n.innerHTML = first[k];
+      if (typeof v === 'string') put(n, v);
+      n.hidden = v === '';
+    });
+    document.querySelectorAll('[data-l]').forEach(function (n) {
+      var k = n.dataset.l, v = text[k];
+      if (!(k in first)) first[k] = n.innerHTML;
+      n.innerHTML = first[k];
+      if (!Array.isArray(v)) return;
+      var old = [].slice.call(n.children);
+      n.textContent = '';
+      v.forEach(function (cells, i) {
+        var line = old[Math.min(i, old.length - 1)].cloneNode(true);
+        [].forEach.call(line.children, function (c, j) { put(c, String(cells[j] || '')); });
+        n.append(line);
+      });
+    });
+    document.querySelectorAll('[data-p]').forEach(function (n) {
+      var k = n.dataset.p, v = text[k];
+      if (!(k in first)) first[k] = { src: n.getAttribute('src'), alt: n.alt, at: n.style.objectPosition };
+      n.referrerPolicy = 'no-referrer';
+      var to = v && v.i ? 'https://lh3.googleusercontent.com/d/' + encodeURIComponent(v.i) + '=w2000' : first[k].src;
+      if (n.getAttribute('src') !== to) n.src = to;
+      n.alt = v ? v.a || '' : first[k].alt;
+      n.style.objectPosition = v ? v.x + '% ' + v.y + '%' : first[k].at;
+    });
+    document.querySelectorAll('[data-s]').forEach(function (n) { n.hidden = text['hide.' + n.dataset.s] === '1'; });
+  }
 
   function news(list) {
     var box = $('newsList'); box.textContent = '';
@@ -36,6 +102,7 @@
     });
   }
   function events(list) {
+    $('eventList').textContent = ''; $('events').hidden = !list.length;
     list.forEach(function (e) {
       var c = el('article', 'background:#FFFFFF;border-radius:24px;padding:24px;display:flex;flex-direction:column;gap:8px');
       c.append(el('b', 'font-size:16px;color:#80601F', e.kind), el('h3', 'margin:0;font-size:22px;line-height:1.4', e.title), el('p', 'margin:0;font-size:16px;line-height:1.7', day(e.date) + ' ' + e.time + ', ' + e.place));
@@ -43,9 +110,9 @@
       c.append(link(app + '?event=' + encodeURIComponent(e.id), 'margin-top:auto;min-height:50px;border-radius:14px;background:#543727;color:#FFFFFF;font-size:16px;font-weight:700;text-decoration:none;display:flex;align-items:center;justify-content:center', '신청하기'));
       $('eventList').append(c);
     });
-    $('events').hidden = false;
   }
   function items(list) {
+    $('shareList').textContent = '';
     list.forEach(function (x) {
       var to = x.play ? app + '?play=' + encodeURIComponent(x.play) : x.file ? 'https://drive.google.com/open?id=' + encodeURIComponent(x.file) : safe(x.link);
       if (!to) return;
@@ -56,7 +123,47 @@
       li.append(el('b', 'flex:none;width:84px;font-size:18px;color:#80601F', x.kind), m, a);
       $('shareList').append(li);
     });
-    if ($('shareList').children.length) { $('share').hidden = false; $('shareMenu').hidden = false; }
+    $('share').hidden = !$('shareList').children.length;
+  }
+  /* 운영진이 누구나 보게 고른 사진만 옵니다. */
+  function photos(list) {
+    function src(id, w) { return 'https://lh3.googleusercontent.com/d/' + encodeURIComponent(id) + '=w' + w; }
+    var box = $('seePhoto'), img = box.querySelector('img'), cap = box.querySelector('p'), go = box.querySelectorAll('button'), now = null, at = 0;
+    function see(a, i) {
+      now = a; at = i;
+      img.src = src(a.photos[i][0], 1600); img.alt = a.photos[i][1] || a.title + ' 사진 ' + (i + 1);
+      cap.textContent = (a.photos[i][1] ? a.photos[i][1] + ', ' : '') + a.title + ' (' + (i + 1) + '/' + a.photos.length + ')';
+      go[0].disabled = !i; go[1].disabled = i === a.photos.length - 1;
+      if (!box.open) box.showModal();
+    }
+    go.forEach(function (b) { b.onclick = function () { var n = Number(b.dataset.go); if (n) see(now, at + n); else box.close(); }; });
+    box.onclick = function (e) { if (e.target === box) box.close(); };
+    box.onkeydown = function (e) { if (e.key === 'ArrowLeft' && at) see(now, at - 1); if (e.key === 'ArrowRight' && at < now.photos.length - 1) see(now, at + 1); };
+    $('photoList').textContent = '';
+    list.forEach(function (a) {
+      var w = el('article', 'display:flex;flex-direction:column;gap:14px'), g = el('div'), h = el('div');
+      g.className = 'pics';
+      h.append(el('h3', 'margin:0;font-size:22px;line-height:1.4', a.title), el('p', 'margin:0;font-size:16px;color:#6E5A4D', a.date.slice(0, 4) + '년 ' + day(a.date)));
+      function add(from, to) { a.photos.slice(from, to).forEach(function (p, k) { var i = from + k, b = el('button'), m = el('img'); b.type = 'button'; m.loading = 'lazy'; m.referrerPolicy = 'no-referrer'; m.src = src(p[0], 500); m.alt = p[1] || a.title + ' 사진 ' + (i + 1); b.append(m); b.onclick = function () { see(a, i); }; g.append(b); }); }
+      add(0, 8); w.append(h, g);
+      if (a.photos.length > 8) { var more = el('button', 'align-self:flex-start', '사진 ' + a.photos.length + '장 모두 보기'); more.type = 'button'; more.className = 'more'; more.onclick = function () { add(8); more.remove(); }; w.append(more); }
+      $('photoList').append(w);
+    });
+    img.referrerPolicy = 'no-referrer';
+    $('photos').hidden = !list.length;
+  }
+  /* 회지 표지는 앱의 회지 목록을 그대로 따릅니다. */
+  function issues(list) {
+    var box = $('covers'), one = box.children[0];
+    list = list.filter(function (i) { return safe(i.cover); });
+    if (!one || !list.length) return;
+    var made = list.map(function (i) {
+      var n = one.cloneNode(true), img = n.querySelector('img');
+      img.referrerPolicy = 'no-referrer'; img.src = i.cover; img.alt = '회지 역사교실 ' + i.name + ' 표지';
+      n.querySelector('figcaption').textContent = i.name;
+      return n;
+    });
+    box.textContent = ''; made.forEach(function (n) { box.append(n); });
   }
   function site(rows) {
     function of(k) { return rows.filter(function (r) { return r[0] === k; }); }
